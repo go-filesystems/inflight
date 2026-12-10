@@ -109,6 +109,32 @@ func (b *Budget) TryAcquire(n int64) bool {
 	return true
 }
 
+// TryExtend takes n more bytes for a caller that ALREADY HOLDS some, if they
+// are free now, whether or not anyone is waiting, and reports whether it did.
+// It never blocks; n out of range is false.
+//
+// It is the one way past the queue, and it is for a holder only. A holder
+// that grows cannot wait for room: holders that each wait for the rest of
+// what they need wait for one another. Refusing it whenever somebody is
+// queued, as [Budget.TryAcquire] does, drops work that fits in the room there
+// is. The waiters are not starved by it: they are served from what the
+// holders give back, a holder is bounded by its caller, and nobody becomes a
+// holder without going through the queue (Acquire or TryAcquire) first. A
+// caller that holds nothing must not use it: that would overtake the queue.
+func (b *Budget) TryExtend(n int64) bool {
+	if n < 0 || n > b.total {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// The subtraction: used+n wraps for a total near the top of int64.
+	if n > b.total-b.used {
+		return false
+	}
+	b.used += n
+	return true
+}
+
 // Release gives n bytes back. Releasing more than is held is a programming
 // error and panics, rather than letting the accounting drift.
 func (b *Budget) Release(n int64) {

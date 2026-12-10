@@ -58,6 +58,9 @@ conn.Wait()
     `Release(n)`): a byte budget, a weighted semaphore served in arrival order.
     `n > total` returns `ErrExceedsBudget` instead of waiting forever; a
     cancelled wait holds nothing; releasing more than held panics.
+    `TryExtend(n)` lets a caller that already holds bytes take free room past
+    the queue, without ever waiting: a holder that grows is not dropped
+    because somebody else is queued.
   - `Gate` (`NewGate(max)`, `TryEnter`, `Leave`; `NewKeyGate(max, perKey)`,
     `TryEnterKey(key)`, `LeaveKey(key)`): a cap on slots held at once, for
     example connections not yet authenticated, optionally per source address.
