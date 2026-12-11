@@ -122,6 +122,71 @@ func TestBudgetAcquireWaitsAndFIFO(t *testing.T) {
 	}
 }
 
+// A holder that grows takes the room there is, though somebody is queued for
+// more than is free; it is refused, and never waits, when there is none; and
+// the waiter is still served from what is given back.
+func TestBudgetTryExtendTakesFreeRoomPastTheQueue(t *testing.T) {
+	b := NewBudget(100)
+	if !b.TryAcquire(90) {
+		t.Fatal("try 90")
+	}
+	granted := make(chan error, 1)
+	go func() { granted <- b.Acquire(tctx(t), 50) }()
+	for queued := 0; queued != 1; {
+		b.mu.Lock()
+		queued = b.waiters.Len()
+		b.mu.Unlock()
+		time.Sleep(time.Millisecond)
+	}
+	if b.TryAcquire(1) {
+		t.Fatal("TryAcquire overtook a waiter")
+	}
+	if !b.TryExtend(1) || b.InUse() != 91 {
+		t.Fatalf("a holder was refused 1 byte with 10 free: in use %d", b.InUse())
+	}
+	if !b.TryExtend(9) || b.InUse() != 100 {
+		t.Fatalf("a holder was refused the last free bytes: in use %d", b.InUse())
+	}
+	if b.TryExtend(1) || b.InUse() != 100 {
+		t.Fatalf("TryExtend went over the budget: in use %d", b.InUse())
+	}
+	if b.TryExtend(-1) || b.TryExtend(101) || b.InUse() != 100 {
+		t.Fatal("TryExtend out of range")
+	}
+	if !b.TryExtend(0) {
+		t.Fatal("TryExtend of nothing")
+	}
+	select {
+	case err := <-granted:
+		t.Fatalf("the waiter was granted in a full budget: %v", err)
+	default:
+	}
+	b.Release(50)
+	if err := <-granted; err != nil {
+		t.Fatalf("the waiter was not served from what was released: %v", err)
+	}
+	if b.InUse() != 100 {
+		t.Fatalf("in use %d, want 100", b.InUse())
+	}
+	b.Release(100)
+}
+
+// The room is measured by a subtraction: used+n wraps for a budget near the
+// top of int64 and would pass as negative.
+func TestBudgetTryExtendDoesNotWrap(t *testing.T) {
+	const top = int64(^uint64(0) >> 1)
+	b := NewBudget(top)
+	if !b.TryAcquire(top - 1) {
+		t.Fatal("try top-1")
+	}
+	if b.TryExtend(2) || b.InUse() != top-1 {
+		t.Fatalf("TryExtend wrapped: in use %d", b.InUse())
+	}
+	if !b.TryExtend(1) || b.InUse() != top {
+		t.Fatal("the last byte")
+	}
+}
+
 func TestBudgetCancel(t *testing.T) {
 	b := NewBudget(10)
 	if err := b.Acquire(tctx(t), 10); err != nil {
