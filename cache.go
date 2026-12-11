@@ -117,10 +117,10 @@ func (c *Cache[K, V]) Put(k K, v V) {
 	if cost > c.cap {
 		return
 	}
-	// Make room before adding, by subtraction: used+cost wraps for a cost near
-	// the top of int64, and a sum gone negative fits any bound. The oldest go
-	// first, as when evicting after the add; the new entry never evicts itself
-	// since cost <= cap.
+	// Make room by subtraction (cost > cap-used), never by a sum: used+cost wraps
+	// for a cost near the top of int64. Evicting before the add rather than
+	// after is cosmetic: the loop's subtraction is exact either way, and the
+	// oldest go first in both orders.
 	c.evictForLocked(cost)
 	c.m[k] = cacheEntry[V]{v, cost}
 	c.keys = append(c.keys, k)

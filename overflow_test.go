@@ -51,7 +51,7 @@ func FuzzCacheCost(f *testing.F) {
 	f.Fuzz(func(t *testing.T, start, max, a, b, d int64) {
 		c := NewCache[int, int64](start, max, costOf)
 		for i, cost := range []int64{a, b, d, a, d, b, topInt64, a} {
-			c.Put(i%3, cost)
+			c.Put(i%2, cost) // two keys: a put evicts the other, so its key is remembered and comes back as a growth
 			if c.used < 0 || c.used > c.cap {
 				t.Fatalf("step %d cost %d: used %d outside [0,%d]", i, cost, c.used, c.cap)
 			}
