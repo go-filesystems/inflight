@@ -187,6 +187,53 @@ func TestBudgetTryExtendDoesNotWrap(t *testing.T) {
 	}
 }
 
+// The same for the three other comparisons: TryAcquire, Acquire's fast path
+// and the grant of a waiter each took a sum that had wrapped for room.
+func TestBudgetAcquireDoesNotWrap(t *testing.T) {
+	const top = int64(^uint64(0) >> 1)
+	b := NewBudget(top)
+	if !b.TryAcquire(top - 1) {
+		t.Fatal("try top-1")
+	}
+	if b.TryAcquire(2) || b.InUse() != top-1 {
+		t.Fatalf("TryAcquire wrapped: in use %d", b.InUse())
+	}
+	// Acquire has no room for 2: it queues, and a wake that frees nothing
+	// does not grant it.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- b.Acquire(ctx, 2) }()
+	for deadline := time.Now().Add(10 * time.Second); b.TryAcquire(0); {
+		b.Release(0)
+		select {
+		case err := <-done:
+			t.Fatalf("Acquire(2) with one byte free = %v, in use %d", err, b.InUse())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the waiter never queued")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	b.Release(0)
+	select {
+	case err := <-done:
+		t.Fatalf("a wake granted 2 bytes with one free: %v, in use %d", err, b.InUse())
+	case <-time.After(50 * time.Millisecond):
+	}
+	// One byte back, and it fits.
+	b.Release(1)
+	select {
+	case err := <-done:
+		if err != nil || b.InUse() != top {
+			t.Fatalf("Acquire(2) with two bytes free = %v, in use %d", err, b.InUse())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter was not served")
+	}
+	cancel()
+}
+
 func TestBudgetCancel(t *testing.T) {
 	b := NewBudget(10)
 	if err := b.Acquire(tctx(t), 10); err != nil {

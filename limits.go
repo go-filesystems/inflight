@@ -63,7 +63,9 @@ func (b *Budget) Acquire(ctx context.Context, n int64) error {
 		return ErrExceedsBudget
 	}
 	b.mu.Lock()
-	if b.waiters.Len() == 0 && b.used+n <= b.total {
+	// The subtraction, here and below: used+n wraps for a total near the top
+	// of int64, and a sum gone negative fits any budget.
+	if b.waiters.Len() == 0 && n <= b.total-b.used {
 		b.used += n
 		b.mu.Unlock()
 		return nil
@@ -102,7 +104,7 @@ func (b *Budget) TryAcquire(n int64) bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.waiters.Len() > 0 || b.used+n > b.total {
+	if b.waiters.Len() > 0 || n > b.total-b.used {
 		return false
 	}
 	b.used += n
@@ -154,7 +156,7 @@ func (b *Budget) Release(n int64) {
 func (b *Budget) wake() {
 	for el := b.waiters.Front(); el != nil; el = b.waiters.Front() {
 		w := el.Value.(*waiter)
-		if b.used+w.n > b.total {
+		if w.n > b.total-b.used {
 			return
 		}
 		b.used += w.n
