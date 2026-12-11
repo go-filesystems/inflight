@@ -106,16 +106,25 @@ func (c *Cache[K, V]) Put(k K, v V) {
 		// workload, not merely cold. Grow it, up to its bound.
 		delete(c.ghost, k)
 		if c.cap < c.capMax {
-			c.cap = min(c.capMax, c.cap+maxInt(cost, c.cap/16))
+			// By subtraction: cap+step wraps for a cost near the top of int64.
+			if step := maxInt(cost, c.cap/16); step > c.capMax-c.cap {
+				c.cap = c.capMax
+			} else {
+				c.cap += step
+			}
 		}
 	}
 	if cost > c.cap {
 		return
 	}
+	// Make room before adding, by subtraction: used+cost wraps for a cost near
+	// the top of int64, and a sum gone negative fits any bound. The oldest go
+	// first, as when evicting after the add; the new entry never evicts itself
+	// since cost <= cap.
+	c.evictForLocked(cost)
 	c.m[k] = cacheEntry[V]{v, cost}
 	c.keys = append(c.keys, k)
 	c.used += cost
-	c.evictLocked()
 }
 
 // dropKeyLocked removes k from the insertion order.
@@ -129,8 +138,12 @@ func (c *Cache[K, V]) dropKeyLocked(k K) {
 }
 
 // evictLocked drops the oldest entries until the cache fits.
-func (c *Cache[K, V]) evictLocked() {
-	for c.used > c.cap && len(c.keys) > 0 {
+func (c *Cache[K, V]) evictLocked() { c.evictForLocked(0) }
+
+// evictForLocked drops the oldest entries until cost more bytes fit. The room
+// is measured by subtraction (both sides are non-negative), never by a sum.
+func (c *Cache[K, V]) evictForLocked(cost int64) {
+	for cost > c.cap-c.used && len(c.keys) > 0 {
 		old := c.keys[0]
 		c.keys = c.keys[1:]
 		c.used -= c.m[old].cost
